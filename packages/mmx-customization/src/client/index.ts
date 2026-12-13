@@ -23,11 +23,12 @@
  *  Everything is idempotent and re-applied after a re-render; a write happens
  *  only when the computed value differs, so an idle sidebar costs nothing.
  *
- *  The same client bundle also hides the hardcoded "IM Assistant" entry (see
- *  `./hide.ts`): both behaviours live in one browser bundle because both
- *  address the same codex-ui sidebar DOM. They share one observer and one
- *  scheduled pass, and the IM-assistant rule marks the elements it hides so
- *  the layout never clears a `display` the rule owns.
+ *  The same client bundle also hides the hardcoded codex-ui entries (see
+ *  `./hide.ts`): the IM Assistant row, the top "New chat" row and the footer
+ *  "Browse other plugins"/"Create your plugin" rows. Both behaviours live in
+ *  one browser bundle because both address the same codex-ui sidebar DOM. They
+ *  share one observer and one scheduled pass, and each hide rule marks the
+ *  elements it hides so the layout never clears a `display` a rule owns.
  *
  *  One pass per page: `@ddvnguyen/dsh-sidebar` still ships this same code as a
  *  re-export alias for one release, so a profile that mounts both rows would
@@ -36,9 +37,16 @@
  *  two rows are two bundle instances of this module.
  */
 
-import { MARKER, hideImAssistant } from './hide.ts'
+import { HIDE_RULES, hideEntries } from './hide.ts'
 
 export { MARKER } from './hide.ts'
+export {
+  BROWSE_PLUGINS_RULE,
+  CREATE_PLUGIN_RULE,
+  HIDE_RULES,
+  IM_ASSISTANT_RULE,
+  NEW_CHAT_RULE,
+} from './hide.ts'
 
 /** Global marker naming the row that owns the scheduled pass on this page. */
 const PASS_OWNER_KEY = '__mmxCustomizationSidebarPass'
@@ -88,9 +96,14 @@ function setIndent(el: HTMLElement, indent: number): void {
 }
 
 /** Elements this plugin hid. Other plugins own their own `display` writes —
- *  the IM-assistant rule in `./hide.ts` sets `none` on IM Assistant — so
+ *  the hide rules in `./hide.ts` set `none` on their own entries — so
  *  clearing only what we set keeps collapsing Extensions from undoing them. */
 const hiddenByPlugin = new WeakSet<HTMLElement>()
+
+/** True when one of the hide rules owns this element's `display` write. */
+function hiddenByRule(el: HTMLElement): boolean {
+  return HIDE_RULES.some(rule => el.hasAttribute(rule.marker))
+}
 
 function setHidden(el: HTMLElement, hidden: boolean): void {
   if (hidden) {
@@ -99,10 +112,10 @@ function setHidden(el: HTMLElement, hidden: boolean): void {
     hiddenByPlugin.add(el)
     return
   }
-  // An element the IM-assistant rule hides owns its `display` write: the rule
-  // marked it, and clearing it here would make the entry visible again as
-  // soon as the Extensions group expands.
-  if (el.hasAttribute(MARKER)) return
+  // An element a hide rule owns keeps its `display` write: the rule marked
+  // it, and clearing it here would make the entry visible again as soon as
+  // the Extensions group expands.
+  if (hiddenByRule(el)) return
   if (!hiddenByPlugin.has(el)) return
   el.style.display = ''
   hiddenByPlugin.delete(el)
@@ -223,10 +236,10 @@ export function apply(ctx: {
     let frame = 0
     const run = (): void => {
       frame = 0
-      // One pass owns both behaviours: the IM-assistant rule hides its entry
-      // first, so the layout below reads an element that already carries the
-      // rule's marker and leaves its `display` alone.
-      hideImAssistant(document.body)
+      // One pass owns both behaviours: the hide rules claim their entries
+      // first, so the layout below reads elements that already carry a rule's
+      // marker and leaves their `display` alone.
+      hideEntries(document.body)
       reorganize(document)
     }
     const schedule = (): void => {
@@ -256,5 +269,5 @@ export function apply(ctx: {
       win.removeEventListener('dsh-native-sidebar-change', schedule)
       delete scope[PASS_OWNER_KEY]
     }
-  }, 'mmx-customization: organize sidebar and hide IM Assistant')
+  }, 'mmx-customization: organize sidebar and hide rail entries')
 }
