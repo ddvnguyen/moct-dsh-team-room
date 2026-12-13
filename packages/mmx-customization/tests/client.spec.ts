@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { afterEach, describe, expect, it } from 'vitest'
-import { MARKER, apply } from '../src/client/index.ts'
+import { BROWSE_PLUGINS_RULE, CREATE_PLUGIN_RULE, MARKER, NEW_CHAT_RULE, apply } from '../src/client/index.ts'
 
 // The markup @michengai/dsh-codex-ui 1.1.43 renders with the sidebar patch
 // applied: the panels the patch lists as top-level sit next to "New task", the
@@ -58,10 +58,33 @@ const LEGACY_MENU = `
     <button type="button">IM Assistant</button>
   </nav>`
 
+// The rail rows @michengai/dsh-codex-ui renders around the session list:
+// the "New chat" button (label + shortcut hint span), the "Browse other
+// plugins" row (aria-label only, no text child) and the "Create your
+// plugin" footer row (title span inside the button).
+const NEW_CHAT_ROW = `
+  <nav class="dcu-menu">
+    <button type="button" class="dcu-sb-row dcu-sb-new-session-row" aria-label="New chat">
+      <span class="dcu-sb-glyph">+</span>
+      <span class="dcu-sb-title">New chat</span>
+      <span class="dcu-sb-shortcut" aria-hidden="true">Ctrl+Alt+N</span>
+    </button>
+    <button type="button" class="dcu-sb-row" aria-label="Browse other plugins">
+      <span class="dcu-sb-title">Browse other plugins</span>
+    </button>
+    <button type="button" class="dcu-sb-row">
+      <span class="dcu-sb-title">Create your plugin</span>
+    </button>
+  </nav>`
+
 const disposers: (() => void)[] = []
 
 afterEach(() => {
   for (const dispose of disposers.splice(0)) dispose()
+  // Each mount's disposer releases the pass-owner key; if a test mounted
+  // twice without disposing, clear it so the next mount can still take the
+  // pass.
+  delete (globalThis as Record<string, unknown>)['__mmxCustomizationSidebarPass']
   document.body.innerHTML = ''
 })
 
@@ -221,6 +244,62 @@ describe('mmx-customization client', () => {
     byLabel('Extensions').setAttribute('aria-expanded', 'true')
     await settle()
     expect(entry.style.display).toBe('none')
+  })
+
+  it('hides the New chat row, including its shortcut suffix', async () => {
+    mount(NEW_CHAT_ROW)
+    await settle()
+    const el = document.querySelector<HTMLElement>('.dcu-sb-new-session-row')
+    if (el === null) throw new Error('missing new-session row')
+    expect(el.style.display).toBe('none')
+    expect(el.hasAttribute(NEW_CHAT_RULE.marker)).toBe(true)
+  })
+
+  it('hides the Browse other plugins and Create your plugin rows', async () => {
+    mount(NEW_CHAT_ROW)
+    await settle()
+    const browse = byLabel('Browse other plugins')
+    expect(browse.style.display).toBe('none')
+    expect(browse.hasAttribute(BROWSE_PLUGINS_RULE.marker)).toBe(true)
+    // The Create row carries no aria-label; find it by its title text.
+    const createRow = Array.from(document.querySelectorAll<HTMLElement>('button'))
+      .find(el => el.textContent?.includes('Create your plugin') === true)
+    expect(createRow?.style.display).toBe('none')
+    expect(createRow?.hasAttribute(CREATE_PLUGIN_RULE.marker)).toBe(true)
+  })
+
+  it('hides the Chinese rail rows too', async () => {
+    const zh = NEW_CHAT_ROW
+      .replace('New chat', '新会话')
+      .replace('Browse other plugins', '浏览更多插件')
+      .replace('Create your plugin', '创建你的插件')
+    mount(zh)
+    await settle()
+    const rows = Array.from(document.querySelectorAll<HTMLElement>('button'))
+    for (const label of ['新会话', '浏览更多插件', '创建你的插件']) {
+      const row = rows.find(el => (el.getAttribute('aria-label') ?? '').trim() === label || (el.textContent ?? '').includes(label))
+      expect(row?.style.display, label).toBe('none')
+    }
+  })
+
+  it('keeps the New chat row hidden when its label arrives late', async () => {
+    const late = NEW_CHAT_ROW.replace(
+      '<span class="dcu-sb-title">New chat</span>',
+      '<span class="dcu-sb-title"></span>',
+    )
+    mount(late)
+    await settle()
+    const el = document.querySelector<HTMLElement>('.dcu-sb-new-session-row')
+    if (el === null) throw new Error('missing new-session row')
+    // No match yet: aria-label is exact "New chat" so it already matched.
+    expect(el.style.display).toBe('none')
+
+    // The shortcut hint arrives later; the marker stays on the element.
+    const title = el.querySelector('.dcu-sb-title')
+    if (title !== null) title.textContent = 'New chat'
+    await settle()
+    expect(el.hasAttribute(NEW_CHAT_RULE.marker)).toBe(true)
+    expect(el.style.display).toBe('none')
   })
 
   it('writes nothing when the sidebar is re-rendered unchanged', async () => {
