@@ -39,6 +39,8 @@ const SIDEBAR_APPLIER = join(REPO_ROOT, 'scripts', 'codex-ui-sidebar-patch', 'ap
 const MARKET_APPLIER = join(REPO_ROOT, 'scripts', 'dsh-market-trusted-host-patch', 'apply.mjs')
 /** rc.1's bundle shape, verbatim, for the shape the lane deploy actually meets. */
 const RC1_FIXTURE = join(REPO_ROOT, 'scripts', 'codex-ui-sidebar-patch', 'fixtures', 'codex-ui-2.0.19-layout.js')
+/** 2.4.23's bundle shape, verbatim, for the current upstream memo layout. */
+const MEMO_FIXTURE = join(REPO_ROOT, 'scripts', 'codex-ui-sidebar-patch', 'fixtures', 'codex-ui-2.4.23-layout.js')
 
 /** The surrounding context one sidebar edit needs for its `to` to parse. */
 const SIDEBAR_CONTEXT: Record<string, [open: string, close: string]> = {
@@ -169,7 +171,7 @@ describe('the codex-ui applier picks the edit set the bundle shape needs', () =>
     expect(check.output).toContain('no edit set matches this bundle')
     // The closest set is the one that has an anchor in this bundle at all;
     // naming it is what turns a lane failure into a one-line fix.
-    expect(check.output).toContain('Closest is "sidebar-nav"')
+    expect(check.output).toContain('Closest is "sidebar-nav-memo"')
     expect(check.output).toContain('anchor for edit "sidebar-nav-top-panels-helpers" is missing')
     // Nothing was written: an unmatched bundle is left exactly as it was.
     expect(readFileSync(join(root, 'lib', 'client.js'), 'utf8')).toBe('const unrelated = 1;\n')

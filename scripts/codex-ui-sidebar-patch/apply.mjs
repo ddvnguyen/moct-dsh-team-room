@@ -17,7 +17,7 @@
 import { execFileSync } from 'node:child_process'
 import { existsSync, copyFileSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { basename, dirname, join, resolve } from 'node:path'
-import { applyServerPatch, applySidebarPatch, PATCH_MARKER, SERVER_PATCH_MARKER } from './edits.mjs'
+import { applyServerPatch, applySidebarPatch, PATCH_MARKER, SERVER_PATCH_MARKER, serverBundleAlreadyHandlesAdmit } from './edits.mjs'
 
 /**
  * Parse-check the patched bundle before it is written.
@@ -88,7 +88,15 @@ function main(argv) {
     }
     if (serverExists) {
       const serverSource = readFileSync(serverBundle, 'utf8')
-      if (!serverSource.includes(SERVER_PATCH_MARKER) && serverSource.includes('requestRejection')) {
+      // The server half is satisfied either by the compat marker we write, or
+      // by an upstream bundle that already probes admit() itself (2.4.23+):
+      // only a bundle that still gates on requestRejection without either is
+      // a failure.
+      if (
+        !serverSource.includes(SERVER_PATCH_MARKER) &&
+        !serverBundleAlreadyHandlesAdmit(serverSource) &&
+        serverSource.includes('requestRejection')
+      ) {
         console.error(`codex-ui ${readVersion(packageDir)} does not carry the server session-gate compat (${SERVER_PATCH_MARKER} is absent)`)
         return 1
       }
