@@ -39,6 +39,15 @@
  * through `globalThis.__dshTopPanels`. With nothing published each set is
  * inert and the bundle lays out exactly as upstream.
  *
+ * `sidebar-nav` covers 2.0-2.4.22, where the component persists the layout
+ * through a `layoutRef` + `setLayout((prev) => ...)` effect. 2.4.23 replaced
+ * that with a single `layout = useMemo(...)` derived straight from
+ * `savedLayout`, so the effect anchors are gone and `sidebar-nav-memo`
+ * (codex-ui >= 2.4.23) anchors on the `useMemo` line instead: it subscribes
+ * `topPanelIds` and routes the same `normalizeTopPanels` through that memo.
+ * Both sets share the helper seam and the same contract; the memo set is
+ * listed before `sidebar-nav` because its anchors are stricter.
+ *
  * Every edit asserts its anchor. An anchor that is missing means the upstream
  * bundle changed shape: the applier stops and reports it instead of writing a
  * half-patched bundle.
@@ -416,11 +425,39 @@ ${SIDEBAR_NAV_HELPERS}\t\tconst isStringArray$1 = (value) => Array.isArray(value
 ]
 
 /**
+ * The edit list for the 2.4.23 memo shape (codex-ui >= 2.4.23). Same contract
+ * as `sidebar-nav`, with two differences: the layout is derived in one
+ * `useMemo` instead of persisted through a `setLayout` effect, so the state
+ * edit anchors on that `useMemo` line and routes `normalizeTopPanels` through
+ * it; the old effect anchors no longer exist upstream.
+ */
+const SIDEBAR_NAV_MEMO_EDITS = [
+  {
+    id: 'sidebar-nav-top-panels-helpers',
+    from: `\t\tconst SIDEBAR_LAYOUT_KEY = "michengai.codex-ui.sidebar-layout.v1";
+\t\tconst isStringArray$1 = (value) => Array.isArray(value) && value.every((item) => typeof item === "string");
+`,
+    to: `\t\tconst SIDEBAR_LAYOUT_KEY = "michengai.codex-ui.sidebar-layout.v1";
+${SIDEBAR_NAV_HELPERS}\t\tconst isStringArray$1 = (value) => Array.isArray(value) && value.every((item) => typeof item === "string");
+`,
+  },
+  {
+    id: 'sidebar-nav-memo-layout',
+    from: `\t\t\tconst layout = (0, react.useMemo)(() => normalizeLayout(savedLayout, availableIds), [savedLayout, availableIds]);
+`,
+    to: `\t\t\tconst topPanelIds = (0, react.useSyncExternalStore)(subscribeTopPanels, readTopPanelIds, readTopPanelIds);
+\t\t\tconst layout = (0, react.useMemo)(() => normalizeTopPanels(savedLayout, availableIds, topPanelIds), [savedLayout, availableIds, topPanelIds]);
+`,
+  },
+]
+
+/**
  * The edit sets, oldest bundle shape first. A patch run picks the one set whose
  * every anchor is present exactly once.
  */
 export const EDIT_SETS = [
   { id: 'tab-strip', shape: 'codex-ui <= 1.1.x', edits: TAB_STRIP_EDITS },
+  { id: 'sidebar-nav-memo', shape: 'codex-ui >= 2.4.23', edits: SIDEBAR_NAV_MEMO_EDITS },
   { id: 'sidebar-nav', shape: 'codex-ui >= 2.0', edits: SIDEBAR_NAV_EDITS },
 ]
 
@@ -474,6 +511,22 @@ export function applySidebarPatch(source) {
 export const SERVER_PATCH_MARKER = 'dsh-connection-admit-compat';
 
 /**
+ * Whether the bundle's server half already probes `connection.admit()` itself.
+ *
+ * The session-gate compat below is only needed when the bundle treats a
+ * missing `requestRejection` as fatal. Upstream fixed this in 2.4.23: the
+ * gate now tries `admit()` first and falls back to `requestRejection()`, so
+ * the merged harness is served natively and the compat would be dead code
+ * (and its anchor, gone). Detection is structural, not a version string: the
+ * compat path is recognised by a call to `admit(` that passes the whole
+ * `request` object — the compat's own probe is the only other shape that
+ * mentions `admit` in a server bundle.
+ */
+export function serverBundleAlreadyHandlesAdmit(source) {
+  return /connection\.admit\(\s*request\b/.test(source)
+}
+
+/**
  * The server-half session-gate compat, as one anchored edit against the
  * published `lib/index.mjs`.
  *
@@ -501,13 +554,15 @@ export const SERVER_EDITS = [
  * @param {string} source the published `lib/index.mjs`
  * @returns {{ source: string, applied: string[], skipped: string[] }} the
  *   patched source, applied ids, and ids skipped because the bundle already
- *   carries the compat or no longer references `requestRejection` at all (a
- *   fixed upstream). An anchor that moved while the bundle still calls
- *   `requestRejection` is a patch failure, not a skip: the seat would keep
+ *   carries the compat or no longer needs it: upstream fixed the gate to try
+ *   `admit()` itself (2.4.23+, `serverBundleAlreadyHandlesAdmit`) or the
+ *   bundle no longer references `requestRejection` at all. An anchor that
+ *   moved while the bundle still calls `requestRejection` and still treats a
+ *   missing one as fatal is a patch failure, not a skip: the seat would keep
  *   503ing.
- * @throws when the anchor moved but the bundle still references
- *   `requestRejection`, or when an anchor is ambiguous: the caller must not
- *   write a bundle it could not patch completely.
+ * @throws when the anchor moved but the bundle still needs the compat, or
+ *   when an anchor is ambiguous: the caller must not write a bundle it could
+ *   not patch completely.
  */
 export function applyServerPatch(source) {
   let patched = source;
@@ -520,7 +575,11 @@ export function applyServerPatch(source) {
     }
     const first = patched.indexOf(edit.from);
     if (first === -1) {
-      if (!patched.includes('requestRejection')) {
+      // The bundle already serves the merged harness natively (2.4.23 probes
+      // admit() first), or it no longer gates on requestRejection at all:
+      // either way there is nothing to compat, and the anchor is gone by
+      // design, not by a shape change.
+      if (serverBundleAlreadyHandlesAdmit(patched) || !patched.includes('requestRejection')) {
         skipped.push(edit.id);
         continue;
       }
